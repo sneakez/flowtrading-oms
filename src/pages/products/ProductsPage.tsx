@@ -9,9 +9,9 @@ import {
   TrendingUp,
   Download,
   FileText,
+  Plus,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { onPrimaryAction } from '@/lib/events';
 import {
   formatCurrency,
   PRODUCT_STATUS_COLORS,
@@ -56,10 +56,6 @@ export function ProductsPage({ search }: ProductsPageProps) {
 
   useEffect(() => {
     load();
-    return onPrimaryAction('products', () => {
-      setEditing(null);
-      setShowForm(true);
-    });
   }, []);
 
   const categories = useMemo(() => {
@@ -153,6 +149,15 @@ export function ProductsPage({ search }: ProductsPageProps) {
           className="btn-secondary text-sm"
         >
           <FileText size={16} /> PDF
+        </button>
+        <button
+          onClick={() => {
+            setEditing(null);
+            setShowForm(true);
+          }}
+          className="btn-primary text-sm flex items-center gap-1.5"
+        >
+          <Plus size={16} /> Them san pham
         </button>
       </div>
 

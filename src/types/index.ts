@@ -526,6 +526,16 @@ export interface OrderFeeBreakdown {
   order?: Order;
 }
 
+export type RmaBranch =
+  | 'standard_refund'
+  | 'returnless_refund'
+  | 'exchange'
+  | 'warranty_repair'
+  | 'carrier_damage'
+  | 'partial_refund';
+
+export type QcDisposition = 'pending' | 'received' | 'qc_passed' | 'qc_scrap' | 'bypassed';
+
 export interface ReturnRequest {
   id: string;
   return_number: string;
@@ -538,6 +548,12 @@ export interface ReturnRequest {
   evidence_media_id: string | null;
   is_refund_without_return: boolean;
   approval_status: ApprovalStatus;
+  branch?: RmaBranch;
+  qc_disposition?: QcDisposition;
+  qc_notes?: string | null;
+  maker_notes?: string | null;
+  checker_notes?: string | null;
+  step?: number;
   created_at: string;
   updated_at: string;
   order?: Order;

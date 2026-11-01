@@ -1,15 +1,3 @@
-type Listener = () => void;
-
-let listeners: Record<string, Listener[]> = {};
-
-export function emitPrimaryAction(page: string) {
-  (listeners[page] ?? []).forEach((fn) => fn());
-}
-
-export function onPrimaryAction(page: string, fn: Listener) {
-  if (!listeners[page]) listeners[page] = [];
-  listeners[page].push(fn);
-  return () => {
-    listeners[page] = (listeners[page] ?? []).filter((f) => f !== fn);
-  };
-}
+// Legacy event bus — primary actions are now placed directly within their respective pages
+// according to Product Dashboard Design principles.
+export {};

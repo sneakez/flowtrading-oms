@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { Search, Bell, Plus, Menu, ChevronDown, Building2, Check } from 'lucide-react';
+import { Search, Bell, Menu, ChevronDown, Building2, Check } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { useAuth } from '@/providers/AuthProvider';
 
@@ -9,8 +9,6 @@ interface TopbarProps {
   search: string;
   onSearch: (value: string) => void;
   searchPlaceholder?: string;
-  onPrimaryAction?: () => void;
-  primaryActionLabel?: string;
   onMobileMenu?: () => void;
 }
 
@@ -20,8 +18,6 @@ export function Topbar({
   search,
   onSearch,
   searchPlaceholder = 'Tim kiem...',
-  onPrimaryAction,
-  primaryActionLabel = 'Them moi',
   onMobileMenu,
 }: TopbarProps) {
   const { activeTenant, memberships, switchTenant } = useAuth();
@@ -124,16 +120,6 @@ export function Topbar({
           <Bell size={20} />
           <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-rose-500 rounded-full ring-2 ring-white animate-pulse" />
         </button>
-
-        {onPrimaryAction && (
-          <button
-            onClick={onPrimaryAction}
-            className="btn-primary group shrink-0"
-          >
-            <Plus size={16} className="group-hover:rotate-90 transition-transform duration-200" />
-            <span className="hidden sm:inline">{primaryActionLabel}</span>
-          </button>
-        )}
 
         {/* Mobile search */}
         <div className="md:hidden absolute left-0 right-0 top-full bg-white border-b border-ink-200 px-4 py-2.5">

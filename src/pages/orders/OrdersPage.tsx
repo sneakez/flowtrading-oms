@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ShoppingCart, ChevronRight, Filter, Download, FileText } from 'lucide-react';
+import { ShoppingCart, ChevronRight, Filter, Download, FileText, Plus } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { onPrimaryAction } from '@/lib/events';
 import {
   formatCurrency,
   formatDate,
@@ -58,7 +57,6 @@ export function OrdersPage({ search }: OrdersPageProps) {
 
   useEffect(() => {
     loadOrders();
-    return onPrimaryAction('orders', () => setShowForm(true));
   }, []);
 
   const filtered = useMemo(() => {
@@ -102,7 +100,7 @@ export function OrdersPage({ search }: OrdersPageProps) {
 
   return (
     <div className="p-6 lg:p-8 animate-fade-in-up">
-      {/* Export + Filter */}
+      {/* Export + Filter + Actions */}
       <div className="flex items-center justify-between gap-4 flex-wrap mb-5">
         <div className="flex items-center gap-2 overflow-x-auto pb-1">
           <Filter size={16} className="text-ink-400 shrink-0" />
@@ -145,6 +143,12 @@ export function OrdersPage({ search }: OrdersPageProps) {
             className="btn-secondary text-sm"
           >
             <FileText size={16} /> PDF
+          </button>
+          <button
+            onClick={() => setShowForm(true)}
+            className="btn-primary text-sm flex items-center gap-1.5"
+          >
+            <Plus size={16} /> Tao don
           </button>
         </div>
       </div>

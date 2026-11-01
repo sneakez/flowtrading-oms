@@ -8,9 +8,9 @@ import {
   Pencil,
   Trash2,
   Eye,
+  Plus,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { onPrimaryAction } from '@/lib/events';
 import {
   formatDate,
   formatCurrency,
@@ -58,10 +58,6 @@ export function CustomersPage({ search }: CustomersPageProps) {
 
   useEffect(() => {
     load();
-    return onPrimaryAction('customers', () => {
-      setEditing(null);
-      setShowForm(true);
-    });
   }, []);
 
   const filtered = useMemo(() => {
@@ -105,6 +101,18 @@ export function CustomersPage({ search }: CustomersPageProps) {
 
   return (
     <div className="p-6 lg:p-8 animate-fade-in-up">
+      <div className="flex items-center justify-between gap-4 mb-5">
+        <p className="text-sm text-ink-500 font-medium">Tong cong {customers.length} khach hang</p>
+        <button
+          onClick={() => {
+            setEditing(null);
+            setShowForm(true);
+          }}
+          className="btn-primary text-sm flex items-center gap-1.5"
+        >
+          <Plus size={16} /> Them khach hang
+        </button>
+      </div>
       {filtered.length === 0 ? (
         <Card>
           <EmptyState
