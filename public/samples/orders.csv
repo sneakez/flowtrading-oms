@@ -1,0 +1,2 @@
+﻿legalEntityId,channel,shopId,sourceOrderId,sourceLineId,sourceRevision,sourceState,listingId,variantId,qty,netMinor,currency,orderAt
+LE-DEMO,TIKTOK,SHOP-DEMO,ORDER-DEMO,LINE-DEMO,1,AWAITING_SHIPMENT,LIST-DEMO,VAR-DEMO,1,417100,VND,2026-11-16T08:00:00Z

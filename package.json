@@ -1,18 +1,20 @@
 {
-  "name": "vite-react-typescript-starter",
+  "name": "nexus-oms-local",
   "private": true,
   "version": "0.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:local": "node scripts/dev.mjs",
+    "dev:api": "dotnet run --project server/NexusOms.Api.csproj --no-launch-profile",
+    "build:api": "dotnet build server/NexusOms.Api.csproj --nologo",
+    "test:api": "dotnet build server/NexusOms.Api.csproj --nologo && node scripts/test-api.mjs",
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.app.json"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.57.4",
-    "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^0.446.0",
     "react": "^18.3.1",

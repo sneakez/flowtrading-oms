@@ -1,181 +1,108 @@
-import { useEffect, useState, lazy, Suspense } from 'react';
-import { supabase } from '@/lib/supabase';
-import { ToastProvider } from '@/components/ui/Toast';
-import { AuthProvider, useAuth } from '@/providers/AuthProvider';
-import { LoginPage } from '@/pages/auth/LoginPage';
-import { FullPageSpinner } from '@/components/ui/Spinner';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Boxes, ClipboardList, FileInput, FileWarning, Layers, LogOut, Menu, RefreshCw, Settings, ShoppingCart, X } from 'lucide-react';
+import { ApiError, api, scoped } from '@/lib/api';
+import { ToastProvider, useToast } from '@/components/ui/Toast';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
-import { Sidebar, type PageId } from '@/components/layout/Sidebar';
-import { Topbar } from '@/components/layout/Topbar';
+import { OrdersView, OrderDetail } from '@/pages/Orders';
+import { ImportsView } from '@/pages/Imports';
+import { CasesView } from '@/pages/Cases';
+import { CatalogView, ReportsView, SettingsView } from '@/pages/Workspace';
+import type { Session, Workspace } from '@/types';
 
-const DashboardPage = lazy(() => import('@/pages/DashboardPage').then(m => ({ default: m.DashboardPage })));
-const OrdersPage = lazy(() => import('@/pages/orders/OrdersPage').then(m => ({ default: m.OrdersPage })));
-const CustomersPage = lazy(() => import('@/pages/customers/CustomersPage').then(m => ({ default: m.CustomersPage })));
-const ProductsPage = lazy(() => import('@/pages/products/ProductsPage').then(m => ({ default: m.ProductsPage })));
-const InventoryPage = lazy(() => import('@/pages/inventory/InventoryPage').then(m => ({ default: m.InventoryPage })));
-const WarehousesPage = lazy(() => import('@/pages/warehouses/WarehousesPage').then(m => ({ default: m.WarehousesPage })));
-const TransfersPage = lazy(() => import('@/pages/transfers/TransfersPage').then(m => ({ default: m.TransfersPage })));
-const BatchesPage = lazy(() => import('@/pages/batches/BatchesPage').then(m => ({ default: m.BatchesPage })));
-const StockLedgerPage = lazy(() => import('@/pages/stockLedger/StockLedgerPage').then(m => ({ default: m.StockLedgerPage })));
-const PurchaseOrdersPage = lazy(() => import('@/pages/purchaseOrders/PurchaseOrdersPage').then(m => ({ default: m.PurchaseOrdersPage })));
-const ChannelMappingPage = lazy(() => import('@/pages/channelMapping/ChannelMappingPage').then(m => ({ default: m.ChannelMappingPage })));
-const ChannelConnectionsPage = lazy(() => import('@/pages/channelConnections/ChannelConnectionsPage').then(m => ({ default: m.ChannelConnectionsPage })));
-const SyncMonitorPage = lazy(() => import('@/pages/syncMonitor/SyncMonitorPage').then(m => ({ default: m.SyncMonitorPage })));
-const FulfillmentPage = lazy(() => import('@/pages/fulfillment/FulfillmentPage').then(m => ({ default: m.FulfillmentPage })));
-const ReturnsPage = lazy(() => import('@/pages/returns/ReturnsPage').then(m => ({ default: m.ReturnsPage })));
-const LedgerPage = lazy(() => import('@/pages/ledger/LedgerPage').then(m => ({ default: m.LedgerPage })));
-const FeeReconciliationPage = lazy(() => import('@/pages/feeReconciliation/FeeReconciliationPage').then(m => ({ default: m.FeeReconciliationPage })));
-const MarginControlPage = lazy(() => import('@/pages/marginControl/MarginControlPage').then(m => ({ default: m.MarginControlPage })));
-const ComplaintsPage = lazy(() => import('@/pages/complaints/ComplaintsPage').then(m => ({ default: m.ComplaintsPage })));
-const AuditTrailPage = lazy(() => import('@/pages/auditTrail/AuditTrailPage').then(m => ({ default: m.AuditTrailPage })));
-const AutomationRulesPage = lazy(() => import('@/pages/automationRules/AutomationRulesPage').then(m => ({ default: m.AutomationRulesPage })));
-const WebhooksPage = lazy(() => import('@/pages/webhooks/WebhooksPage').then(m => ({ default: m.WebhooksPage })));
-const SimulatorPage = lazy(() => import('@/pages/simulator/SimulatorPage').then(m => ({ default: m.SimulatorPage })));
-const SalesVelocityPage = lazy(() => import('@/pages/salesVelocity/SalesVelocityPage').then(m => ({ default: m.SalesVelocityPage })));
-const RevenueReportPage = lazy(() => import('@/pages/revenueReport/RevenueReportPage').then(m => ({ default: m.RevenueReportPage })));
-const BufferRulesPage = lazy(() => import('@/pages/bufferRules/BufferRulesPage').then(m => ({ default: m.BufferRulesPage })));
-const RoutingRulesPage = lazy(() => import('@/pages/routingRules/RoutingRulesPage').then(m => ({ default: m.RoutingRulesPage })));
-const SettingsPage = lazy(() => import('@/pages/settings/SettingsPage').then(m => ({ default: m.SettingsPage })));
-const FlowGuidePage = lazy(() => import('@/pages/flowGuide/FlowGuidePage').then(m => ({ default: m.FlowGuidePage })));
+const pages = [
+  { id: 'orders', title: 'Đơn hàng', sub: 'Tiếp nhận và điều phối đơn theo kênh, shop', icon: ShoppingCart },
+  { id: 'allocation', title: 'Hàng chờ & phân bổ', sub: 'Ánh xạ, kiểm tra khả dụng và giữ tồn', icon: Boxes },
+  { id: 'imports', title: 'Nhập dữ liệu', sub: 'Kiểm tra trước khi ghi nhận · Lịch sử batch', icon: FileInput },
+  { id: 'cases', title: 'Hồ sơ ngoại lệ', sub: 'Nhận việc, phê duyệt và xác minh kết quả', icon: FileWarning },
+  { id: 'catalog', title: 'Catalog & tồn tối thiểu', sub: 'SKU, ánh xạ kênh và Inventory Lite', icon: Layers },
+  { id: 'reports', title: 'Báo cáo OMS', sub: 'Kết quả theo kỳ và phạm vi nguồn', icon: ClipboardList },
+  { id: 'settings', title: 'Cấu hình & lịch sử', sub: 'Nguồn local, checkpoint và nhật ký nghiệp vụ', icon: Settings },
+] as const;
+type Page = typeof pages[number]['id'];
 
-interface PageMeta {
-  title: string;
-  subtitle: string;
-  searchPlaceholder: string;
-}
-
-const PAGE_META: Record<PageId, PageMeta> = {
-  dashboard: { title: 'Dashboard', subtitle: 'Tong quan hoat dong & phan tich', searchPlaceholder: 'Tim kiem...' },
-  orders: { title: 'Don hang', subtitle: 'Trung tam don hang da kenh — giao hang da kho', searchPlaceholder: 'Tim theo ma don hoac khach hang...' },
-  customers: { title: 'Khach hang', subtitle: 'CRM thong nhat voi diem thuong & RFM', searchPlaceholder: 'Tim theo ten, email, hoac cong ty...' },
-  complaints: { title: 'Khieu nai & AI', subtitle: 'Phan tich khieu nai an toan PII voi AI sentiment', searchPlaceholder: 'Tim khieu nai...' },
-  returns: { title: 'Doi tra / RMA', subtitle: 'Quan ly doi tra va hoan tien', searchPlaceholder: 'Tim theo ma RMA hoac don hang...' },
-  products: { title: 'San pham & BOM', subtitle: 'Danh muc voi combo/bundle & da kho', searchPlaceholder: 'Tim theo ten, SKU, hoac danh muc...' },
-  inventory: { title: 'Ton kho 5 trang thai', subtitle: 'Physical, Reserved, Available, Unavailable, Incoming', searchPlaceholder: 'Tim theo san pham hoac SKU...' },
-  warehouses: { title: 'Kho & Bin', subtitle: 'Quan ly da kho voi vi tri bin', searchPlaceholder: 'Tim kho...' },
-  transfers: { title: 'Chuyen kho', subtitle: 'Chuyen kho lien chi nhanh theo doi trang thai', searchPlaceholder: 'Tim phieu chuyen...' },
-  batches: { title: 'Lo & Serial', subtitle: 'Theo doi lo FEFO & Serial/IMEI', searchPlaceholder: 'Tim theo ma lo hoac serial...' },
-  stockLedger: { title: 'So giao dich ton', subtitle: 'Lich su giao dich ton kho bat bien', searchPlaceholder: 'Tim giao dich...' },
-  purchaseOrders: { title: 'Don mua hang', subtitle: 'Quan ly PO voi dat truoc & hang sap ve', searchPlaceholder: 'Tim theo ma PO hoac nha cung cap...' },
-  channelMapping: { title: 'Anh xa SKU kenh', subtitle: 'Anh xa SKU noi bo sang SKU kenh TMĐT', searchPlaceholder: 'Tim anh xa...' },
-  channelConnections: { title: 'Ket noi kenh', subtitle: 'Quan ly ket noi shop Shopee, TikTok, Lazada', searchPlaceholder: 'Tim ket noi...' },
-  syncMonitor: { title: 'Giam sat dong bo', subtitle: 'Trang thai day ton kho & log retry', searchPlaceholder: 'Tim log...' },
-  fulfillment: { title: 'Wave Picking & SLA', subtitle: 'Wave picking, SLA countdown, scan-to-pack', searchPlaceholder: 'Tim wave...' },
-  ledger: { title: 'So kep', subtitle: 'Bút toan kep voi Debit == Credit', searchPlaceholder: 'Tim but toan...' },
-  feeReconciliation: { title: 'Doi soát phi', subtitle: 'Phan tich phi chi tiet & phat hien chenh lech', searchPlaceholder: 'Tim theo ma don...' },
-  marginControl: { title: 'Marg Circuit Breaker', subtitle: 'Tu dong ngat khi phat hien margin am', searchPlaceholder: 'Tim kiem...' },
-  salesVelocity: { title: 'Van toc ban', subtitle: 'Bao cao doanh thu, loi nhuan, van toc ban', searchPlaceholder: 'Tim kiem...' },
-  revenueReport: { title: 'Bao cao doanh thu', subtitle: 'Phan tich doanh thu theo ngay, thang, nam', searchPlaceholder: 'Tim kiem...' },
-  auditTrail: { title: 'Nhat ky Audit', subtitle: 'Nhat ky SHA-256 chong xoa', searchPlaceholder: 'Tim nhat ky...' },
-  automationRules: { title: 'Luat tu dong', subtitle: 'Tu dong hoa don hang IF-THEN', searchPlaceholder: 'Tim luat...' },
-  webhooks: { title: 'Outbound Webhooks', subtitle: 'Sự kiện HMAC gui he thong ben ngoai', searchPlaceholder: 'Tim webhook...' },
-  simulator: { title: 'Chaos Simulator', subtitle: 'Flash sale, duplicate webhook, margin attack', searchPlaceholder: 'Tim kiem...' },
-  bufferRules: { title: 'Ton kho an toan', subtitle: 'Cau hinh safety stock & reorder point', searchPlaceholder: 'Tim quy tac...' },
-  routingRules: { title: 'Dinh tuyen kho', subtitle: 'Cau hinh dinh tuyen kho tu dong & tach/gop don', searchPlaceholder: 'Tim quy tac...' },
-  settings: { title: 'Cai dat & Phan quyen', subtitle: 'Quan ly nguoi dung & vai tro RBAC', searchPlaceholder: 'Tim nguoi dung...' },
-  flowGuide: { title: 'Luong hoat dong', subtitle: 'Huong dan luong end-to-end & phan quyen', searchPlaceholder: 'Tim kiem...' },
-};
-
-function AppInner() {
-  const { session, loading: authLoading } = useAuth();
-  const [page, setPage] = useState<PageId>('dashboard');
-  const [search, setSearch] = useState('');
-  const [sidebarStats, setSidebarStats] = useState({ pendingOrders: 0, lowStock: 0 });
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-
-  async function refreshStats() {
-    try {
-      const [ordersRes, productsRes] = await Promise.all([
-        supabase.from('orders').select('status').in('status', ['pending', 'processing']),
-        supabase.from('products').select('stock, reorder_level, safety_stock'),
-      ]);
-      if (ordersRes.error || productsRes.error) return;
-      setSidebarStats({
-        pendingOrders: ordersRes.data?.length ?? 0,
-        lowStock: productsRes.data?.filter((p) => p.stock <= (p.reorder_level ?? 10)).length ?? 0,
-      });
-    } catch {
-      // Silent fail — sidebar stats are non-critical
-    }
+function Login({ onLogin }: { onLogin: () => void }) {
+  const [username, setUsername] = useState('admin'); const [password, setPassword] = useState('');
+  const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
+  async function submit(e: FormEvent) {
+    e.preventDefault(); setBusy(true); setError('');
+    try { await api('/login', { username, password }); onLogin(); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Không kết nối được API local.'); }
+    finally { setBusy(false); }
   }
-
-  useEffect(() => {
-    if (!session) return;
-    refreshStats();
-    const interval = setInterval(refreshStats, 30000);
-    return () => clearInterval(interval);
-  }, [session]);
-
-  function navigate(p: PageId) {
-    setPage(p);
-    setSearch('');
-    setMobileSidebarOpen(false);
-  }
-
-  if (authLoading) return <FullPageSpinner label="Dang tai..." />;
-
-  if (!session) return <LoginPage />;
-
-  const meta = PAGE_META[page];
-
-  return (
-    <div className="flex min-h-screen bg-ink-50">
-      <Sidebar current={page} onNavigate={navigate} stats={sidebarStats} mobileOpen={mobileSidebarOpen} onMobileClose={() => setMobileSidebarOpen(false)} />
-      <div className="flex-1 min-w-0 flex flex-col">
-        <Topbar
-          title={meta.title}
-          subtitle={meta.subtitle}
-          search={search}
-          onSearch={setSearch}
-          searchPlaceholder={meta.searchPlaceholder}
-          onMobileMenu={() => setMobileSidebarOpen(true)}
-        />
-        <main className="flex-1">
-          <ErrorBoundary>
-          <Suspense fallback={<FullPageSpinner label="Dang tai trang..." />}>
-          {page === 'dashboard' && <DashboardPage onNavigate={(p) => navigate(p)} />}
-          {page === 'orders' && <OrdersPage search={search} />}
-          {page === 'customers' && <CustomersPage search={search} />}
-          {page === 'complaints' && <ComplaintsPage search={search} />}
-          {page === 'returns' && <ReturnsPage search={search} />}
-          {page === 'products' && <ProductsPage search={search} />}
-          {page === 'inventory' && <InventoryPage search={search} />}
-          {page === 'warehouses' && <WarehousesPage search={search} />}
-          {page === 'transfers' && <TransfersPage search={search} />}
-          {page === 'batches' && <BatchesPage search={search} />}
-          {page === 'stockLedger' && <StockLedgerPage search={search} />}
-          {page === 'purchaseOrders' && <PurchaseOrdersPage search={search} />}
-          {page === 'channelMapping' && <ChannelMappingPage search={search} />}
-          {page === 'channelConnections' && <ChannelConnectionsPage search={search} />}
-          {page === 'syncMonitor' && <SyncMonitorPage search={search} />}
-          {page === 'fulfillment' && <FulfillmentPage search={search} />}
-          {page === 'ledger' && <LedgerPage search={search} />}
-          {page === 'feeReconciliation' && <FeeReconciliationPage search={search} />}
-          {page === 'marginControl' && <MarginControlPage />}
-          {page === 'salesVelocity' && <SalesVelocityPage />}
-          {page === 'revenueReport' && <RevenueReportPage />}
-          {page === 'auditTrail' && <AuditTrailPage search={search} />}
-          {page === 'automationRules' && <AutomationRulesPage search={search} />}
-          {page === 'webhooks' && <WebhooksPage search={search} />}
-          {page === 'simulator' && <SimulatorPage />}
-          {page === 'bufferRules' && <BufferRulesPage search={search} />}
-          {page === 'routingRules' && <RoutingRulesPage search={search} />}
-          {page === 'settings' && <SettingsPage search={search} />}
-          {page === 'flowGuide' && <FlowGuidePage />}
-          </Suspense>
-          </ErrorBoundary>
-        </main>
-      </div>
+  return <main className="min-h-screen grid place-items-center p-6 bg-ink-50"><form onSubmit={submit} className="card p-8 max-w-md w-full space-y-5">
+    <div className="w-11 h-11 rounded-xl bg-brand-600 text-white grid place-items-center"><Boxes size={24} /></div>
+    <div><h1 className="text-2xl">NexusOMS Local</h1><p className="text-sm text-ink-500 mt-2">OMS standalone · Dữ liệu lưu trên máy này</p></div>
+    <label className="block">Tài khoản<input className="input mt-2" autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} required /></label>
+    <label className="block">Mật khẩu<input type="password" className="input mt-2" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required /></label>
+    {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
+    <button className="btn-primary w-full" disabled={busy}>{busy ? 'Đang đăng nhập…' : 'Đăng nhập'}</button>
+    <div className="rounded-lg bg-ink-50 p-4 text-sm space-y-2">
+      <p className="text-xs font-medium text-ink-500">Tài khoản mẫu dành cho bản local</p>
+      <p>Tài khoản: <span className="font-mono">admin, checker, ops, viewer</span></p>
+      <p>Mật khẩu chung: <span className="font-mono font-semibold select-all">LocalOms!2026</span></p>
     </div>
-  );
+  </form></main>;
 }
-
-export default function App() {
-  return (
-    <AuthProvider>
-      <ToastProvider>
-        <AppInner />
-      </ToastProvider>
-    </AuthProvider>
-  );
+function AppInner() {
+  const toast = useToast(); const [session, setSession] = useState<Session | null>(null);
+  const [booting, setBooting] = useState(true); const [bootError, setBootError] = useState('');
+  const [shopId, setShopId] = useState(''); const [data, setData] = useState<Workspace | null>(null);
+  const [page, setPage] = useState<Page>('orders'); const [search, setSearch] = useState('');
+  const [selected, setSelected] = useState(''); const [mobile, setMobile] = useState(false);
+  const [loading, setLoading] = useState(false); const [dataError, setDataError] = useState(''); const generation = useRef(0);
+  const loadSession = useCallback(async () => {
+    setBootError('');
+    try { const result = await api<Session>('/session'); setSession(result); setShopId(result.shops[0]?.id || ''); }
+    catch (e) { if (!(e instanceof ApiError && e.status === 401)) setBootError('Chưa kết nối được API local. Kiểm tra tiến trình tại cổng 5080.'); setSession(null); }
+    finally { setBooting(false); }
+  }, []);
+  useEffect(() => { void loadSession(); }, [loadSession]);
+  const refresh = useCallback(async () => {
+    if (!shopId) return;
+    const current = ++generation.current; setLoading(true); setDataError('');
+    try { const result = await api<Workspace>(scoped('/workspace', shopId)); if (current === generation.current) setData(result); }
+    catch (e) { if (current === generation.current) { setDataError(e instanceof Error ? e.message : 'Không tải được dữ liệu.'); if (e instanceof ApiError && e.status === 401) { setSession(null); setData(null); } } }
+    finally { if (current === generation.current) setLoading(false); }
+  }, [shopId]);
+  useEffect(() => { setData(null); setSelected(''); void refresh(); }, [refresh]);
+  async function run(work: () => Promise<unknown>, message = 'Đã ghi nhận.') {
+    try { await work(); await refresh(); toast(message); }
+    catch (e) { toast(e instanceof Error ? e.message : 'Thao tác thất bại.', 'error'); await refresh(); }
+  }
+  if (booting) return <div className="p-12 text-center" role="status">Đang kiểm tra phiên local…</div>;
+  if (!session) return <>{bootError && <div role="alert" className="bg-amber-50 p-3 text-center text-sm">{bootError} <button className="underline" onClick={loadSession}>Thử lại</button></div>}<Login onLogin={loadSession} /></>;
+  const meta = pages.find(p => p.id === page)!; const order = data?.orders.find(o => o.id === selected);
+  const changePage = (next: Page) => { setPage(next); setSearch(''); setMobile(false); };
+  return <div className="min-h-screen flex bg-ink-50">
+    {mobile && <button aria-label="Đóng điều hướng" className="fixed inset-0 bg-black/40 z-30 lg:hidden" onClick={() => setMobile(false)} />}
+    <aside className={`fixed inset-y-0 left-0 z-40 w-64 bg-ink-950 text-white flex flex-col transition-transform lg:translate-x-0 ${mobile ? 'translate-x-0' : '-translate-x-full'}`}>
+      <div className="px-6 py-7 flex items-center gap-3"><div className="bg-brand-600 p-2 rounded-lg"><Boxes size={22} /></div><div><strong className="text-lg tracking-tight">NexusOMS</strong><div className="text-xs text-ink-300 mt-1">Standalone / Local</div></div><button className="lg:hidden ml-auto" aria-label="Đóng menu" onClick={() => setMobile(false)}><X size={18}/></button></div>
+      <p className="px-6 text-[10px] uppercase tracking-[.15em] text-ink-400 mb-3">Vận hành đơn hàng</p>
+      <nav aria-label="Điều hướng chính" className="px-3 space-y-1 flex-1">{pages.map(p => <button key={p.id} onClick={() => changePage(p.id)} aria-current={page === p.id ? 'page' : undefined} className={`w-full flex items-center gap-3 rounded-lg px-3 py-3 text-sm text-left ${page === p.id ? 'bg-brand-600 text-white' : 'text-ink-300 hover:bg-ink-800'}`}><p.icon size={18}/>{p.title}</button>)}</nav>
+      <div className="m-4 p-3 rounded-lg bg-ink-900 text-xs text-ink-300 leading-5">Một nguồn tồn có thẩm quyền.<br/>Không có kết nối sàn trực tiếp.</div>
+      <div className="p-5 border-t border-ink-800 flex items-center justify-between"><div><p className="text-sm">{session.user.name}</p><p className="text-xs text-ink-400 mt-1">{session.user.role}</p></div><button aria-label="Đăng xuất" onClick={() => run(async () => { await api('/logout', {}); setSession(null); setData(null); setShopId(''); })}><LogOut size={18}/></button></div>
+    </aside>
+    <div className="lg:ml-64 min-w-0 flex-1">
+      <header className="bg-white border-b border-ink-200 px-5 lg:px-8 py-5 flex flex-wrap items-center gap-4">
+        <button className="lg:hidden" aria-label="Mở menu" onClick={() => setMobile(true)}><Menu size={22}/></button>
+        <div className="flex-1 min-w-48"><h1 className="text-xl">{meta.title}</h1><p className="text-sm text-ink-500 mt-1">{meta.sub}</p></div>
+        <label className="text-xs text-ink-500">Phạm vi shop<select aria-label="Phạm vi shop" className="input mt-1 max-w-72" value={shopId} onChange={e => setShopId(e.target.value)}>{session.shops.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+        <button className="btn-secondary" aria-label="Tải lại dữ liệu" onClick={refresh} disabled={loading}><RefreshCw size={16} className={loading ? 'animate-spin' : ''}/></button>
+      </header>
+      <main className="p-5 lg:p-8 space-y-6">
+        {dataError && <div className="bg-rose-50 text-rose-700 p-4 rounded-xl" role="alert">{dataError}</div>}
+        {!data ? <p role="status">{loading ? 'Đang tải dữ liệu…' : 'Chưa có dữ liệu để hiển thị.'}</p> : <>
+          <div className="flex flex-wrap gap-2 text-xs"><span className="badge bg-white">{data.shop.channel}</span><span className="badge bg-white">{data.shop.warehouseId}</span><span className={`badge ${data.settings.frozen ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-800'}`}>{data.settings.frozen ? 'Nguồn đang freeze' : 'Inventory Lite đang hoạt động'}</span></div>
+          {(page === 'orders' || page === 'allocation') && <OrdersView data={data} search={search} setSearch={setSearch} allocation={page === 'allocation'} onOpen={setSelected} onImport={() => changePage('imports')}/>}
+          {page === 'imports' && <ImportsView key={shopId} data={data} user={session.user} refresh={refresh}/>}
+          {page === 'cases' && <CasesView data={data} user={session.user} run={run} onOpen={setSelected}/>}
+          {page === 'catalog' && <CatalogView data={data} user={session.user} run={run} onImport={() => changePage('imports')}/>}
+          {page === 'reports' && <ReportsView key={shopId} shopId={shopId}/>}
+          {page === 'settings' && <SettingsView data={data} user={session.user} run={run}/>}
+          {order && <OrderDetail key={order.id} order={order} data={data} user={session.user} run={run} onClose={() => setSelected('')}/>}
+        </>}
+      </main>
+    </div>
+  </div>;
 }
+export default function App() { return <ErrorBoundary><ToastProvider><AppInner/></ToastProvider></ErrorBoundary>; }

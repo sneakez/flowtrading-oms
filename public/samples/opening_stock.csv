@@ -1,0 +1,2 @@
+﻿legalEntityId,warehouseId,locationId,skuId,sellablePhysical,nonSellablePhysical,reserved,buffer,snapshotAt
+LE-DEMO,WH-DEMO,A-01,SKU-DEMO,10,2,0,1,2026-11-16T08:00:00Z
