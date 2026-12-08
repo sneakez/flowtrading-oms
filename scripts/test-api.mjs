@@ -5,6 +5,8 @@ import { join, resolve } from 'node:path';
 import { once } from 'node:events';
 
 const root = resolve(import.meta.dirname, '..');
+const backend = join(root, 'backend');
+const apiDll = process.argv[2] ? resolve(process.argv[2]) : join(backend, 'bin/Debug/net10.0/NexusOms.Api.dll');
 await mkdir(join(root, '.test-data'), { recursive: true });
 const testDir = await mkdtemp(join(root, '.test-data', 'api-'));
 const base = 'http://127.0.0.1:5081';
@@ -13,12 +15,13 @@ const now = new Date().toISOString();
 const future = new Date(Date.now() + 86400000).toISOString();
 const from = new Date(Date.now() - 86400000).toISOString();
 async function start() {
-  child = spawn('dotnet', [join(root, 'server/bin/Debug/net10.0/NexusOms.Api.dll'), '--urls', base, '--DataPath', join(testDir, 'test.db')], { cwd: join(root, 'server'), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  child = spawn('dotnet', [apiDll, '--urls', base, '--DataPath', join(testDir, 'test.db')], { cwd: backend, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   child.stdout.on('data', d => { output += d; }); child.stderr.on('data', d => { output += d; });
-  for (let i = 0; i < 100; i++) {
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline) {
     if (child.exitCode !== null) throw new Error(output);
-    try { if ((await fetch(base + '/api/health')).ok) return; } catch { /* wait for local process */ }
-    await new Promise(r => setTimeout(r, 100));
+    try { if ((await fetch(base + '/api/health', { signal: AbortSignal.timeout(1000) })).ok) return; } catch { /* wait for local process */ }
+    await new Promise(r => setTimeout(r, 200));
   }
   throw new Error('API startup timeout: ' + output);
 }

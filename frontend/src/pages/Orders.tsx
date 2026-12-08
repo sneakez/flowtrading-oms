@@ -26,9 +26,19 @@ export function OrderDetail({ order: o, data, user, run, onClose }: { order: Ord
   const [occurredAt, setOccurredAt] = useState(localInput()); const [revision, setRevision] = useState(o.sourceRevision + 1);
   const [sourceState, setSourceState] = useState(''); const [paymentState, setPaymentState] = useState('Unpaid'); const [prepay, setPrepay] = useState(false); const [busy, setBusy] = useState(false);
   const canWrite = user.role !== 'viewer' && !data.settings.frozen;
+  const warehouseActions = new Set(['PACKED', 'HANDED_OVER', 'HOLD_ACK']);
+  const availableActions = Object.entries(actionLabels).filter(([key]) => !o.warehouseLocations || !warehouseActions.has(key));
+  const selectedAction = availableActions.some(([key]) => key === action) ? action : availableActions[0][0];
+  async function warehouse(action: 'dispatch' | 'sync') {
+    setBusy(true);
+    try {
+      await run(() => api(scoped(`/orders/${o.id}/warehouse/${action}`, data.shop.id), {}),
+        action === 'dispatch' ? 'WMS đã xác nhận lệnh.' : 'Đã kiểm tra trạng thái WMS.');
+    } finally { setBusy(false); }
+  }
   async function submit(e: FormEvent) {
     e.preventDefault(); setBusy(true);
-    const body = { requestId: crypto.randomUUID(), expectedVersion: o.version, action, evidence, reason, occurredAt: utcInput(occurredAt), sourceRevision: revision, sourceState, paymentState, prepay };
+    const body = { requestId: crypto.randomUUID(), expectedVersion: o.version, action: selectedAction, evidence, reason, occurredAt: utcInput(occurredAt), sourceRevision: revision, sourceState, paymentState, prepay };
     try { await run(() => api(scoped(`/orders/${o.id}/actions`, data.shop.id), body)); } finally { setBusy(false); }
   }
   const events = data.events.filter(e => e.aggregateId === o.id);
@@ -38,9 +48,15 @@ export function OrderDetail({ order: o, data, user, run, onClose }: { order: Ord
     {o.cancelPending && <p className="bg-amber-50 p-3 text-sm text-amber-800 rounded-lg">Yêu cầu hủy đang chờ kết quả nguồn. {o.holdAcknowledged ? 'Kho đã ACK giữ kiện.' : 'Kho chưa ACK: kiện vẫn có nguy cơ tiếp tục được bàn giao.'}</p>}
     <Table headers={['Dòng nguồn', 'SKU snapshot', 'Mapping', 'SL', 'Thành tiền']}>{o.lines.map(l => <tr key={l.sourceLineId}><td className="p-3">{l.sourceLineId}</td><td className="p-3">{l.skuId}</td><td className="p-3">v{l.mappingVersion}</td><td className="p-3">{l.qty} {l.uom}</td><td className="p-3">{money(l.netMinor)}</td></tr>)}</Table>
     {o.releaseId && <div className="flex flex-wrap items-center gap-3"><button className="btn-secondary" onClick={() => run(() => download(scoped(`/orders/${o.id}/release.csv`, data.shop.id), `release-${o.releaseId}.csv`), 'Đã xuất lệnh kho với ID ổn định.')}>Xuất lại lệnh kho CSV</button><span className="text-xs text-ink-500 break-all">{o.releaseId} · v{o.releaseVersion}</span></div>}
+    {canWrite && data.warehouseIntegrationEnabled && o.releaseId && <div className="flex flex-wrap gap-2">
+      {['admin', 'ops'].includes(user.role) && o.packageState === 'RELEASED' && !o.cancelPending &&
+        <button className="btn-secondary" disabled={busy} onClick={() => warehouse('dispatch')}>{o.warehouseLocations ? 'Gửi lại cùng mã lệnh WMS' : 'Gửi lệnh sang WMS'}</button>}
+      {o.warehouseLocations &&
+        <button className="btn-secondary" disabled={busy} onClick={() => warehouse('sync')}>Đồng bộ trạng thái WMS</button>}
+    </div>}
     {canWrite && <form className="card p-4 space-y-4" onSubmit={submit}>
       <h3>Thao tác điều phối / ghi nhận kết quả nguồn</h3><p className="text-xs text-ink-500">Kết quả vật lý phải có chứng cứ từ kho. Hoàn tiền không tự cộng tồn.</p>
-      <label className="block text-sm">Thao tác<select className="input mt-1" value={action} onChange={e => setAction(e.target.value)}>{Object.entries(actionLabels).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+      <label className="block text-sm">Thao tác<select className="input mt-1" value={selectedAction} onChange={e => setAction(e.target.value)}>{availableActions.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
       {action === 'REQUEST_CANCEL' && <label className="block text-sm">Lý do yêu cầu hủy<input className="input mt-1" required value={reason} onChange={e => setReason(e.target.value)}/></label>}
       {action === 'RESERVE' && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={prepay} onChange={e => setPrepay(e.target.checked)}/>Đơn prepay: giữ tối đa 30 phút, xác minh trước khi giải phóng</label>}
       {action === 'SOURCE_EVENT' && <div className="grid sm:grid-cols-2 gap-3"><label className="text-sm">Revision nguồn<input className="input mt-1" type="number" min="1" required value={revision} onChange={e => setRevision(Number(e.target.value))}/></label><label className="text-sm">Trạng thái raw theo kênh<input className="input mt-1" required value={sourceState} onChange={e => setSourceState(e.target.value)} placeholder={data.shop.channel === 'SHOPEE' ? 'READY_TO_SHIP / CANCELLED' : data.shop.channel === 'TIKTOK' ? 'AWAITING_SHIPMENT / CANCELLED' : 'PLACED / CANCELLED'}/></label></div>}

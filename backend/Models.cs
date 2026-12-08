@@ -55,6 +55,7 @@ public class Order
     public string ReleaseId { get; set; } = "";
     public int ReleaseVersion { get; set; }
     public string ReleasedBy { get; set; } = "";
+    public Dictionary<string, string>? WarehouseLocations { get; set; }
     public string DeadlineAt { get; set; } = "";
     public bool CancelPending { get; set; }
     public bool HoldAcknowledged { get; set; }

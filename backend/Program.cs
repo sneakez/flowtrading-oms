@@ -24,6 +24,8 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
     o.Events.OnRedirectToAccessDenied = c => { c.Response.StatusCode = 403; return Task.CompletedTask; };
 });
 builder.Services.AddAuthorization();
+builder.Services.AddHttpClient<WarehouseBridge>(client => client.Timeout = TimeSpan.FromSeconds(8))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 var app = builder.Build();
 app.Use(async (ctx, next) =>
 {
@@ -66,7 +68,7 @@ api.MapPost("/logout", async (HttpContext ctx) => { await ctx.SignOutAsync(); re
 api.MapGet("/workspace", (Store db, HttpContext ctx) => db.Read(s =>
 {
     var shop = ShopFor(s, ctx);
-    return new { shop, orders = s.Orders.Where(o => o.ShopId == shop.Id).OrderByDescending(o => o.OrderAt),
+    return new { shop, warehouseIntegrationEnabled = WarehouseBridge.IsConfigured(app.Configuration, app.Environment), orders = s.Orders.Where(o => o.ShopId == shop.Id).OrderByDescending(o => o.OrderAt),
         skus = s.Skus.Where(x => x.LegalEntityId == shop.LegalEntityId), mappings = s.Mappings.Where(x => x.ShopId == shop.Id),
         stocks = s.Stocks.Where(x => x.WarehouseId == shop.WarehouseId),
         batches = s.Batches.Where(x => x.ShopId == shop.Id).OrderByDescending(x => x.CreatedAt).Select(b => new { b.Id, b.Kind, b.Source, b.FileName, b.Checksum, b.CreatedAt, b.CommittedAt, b.OriginalBatchId,
@@ -98,8 +100,75 @@ api.MapGet("/imports/{id}/errors", (string id, Store db, HttpContext ctx) => db.
 api.MapPost("/orders/{id}/actions", (string id, ActionRequest req, Store db, HttpContext ctx) => db.Write(s =>
 {
     var shop = ShopFor(s, ctx); var u = User(s, ctx); Domain.Role(u, "admin", "ops", "checker");
-    return Domain.Once(s, u, shop.Id, "order:" + id, req.RequestId, req, () => Domain.OrderAction(s, u, shop, OrderFor(s, shop, id), req));
+    var order = OrderFor(s, shop, id);
+    Domain.Require(order.WarehouseLocations is null || req.Action is not ("PACKED" or "HANDED_OVER" or "HOLD_ACK"),
+        "Hãy đồng bộ chứng cứ thực tế từ WMS cho đơn đã gửi kho.", 409);
+    return Domain.Once(s, u, shop.Id, "order:" + id, req.RequestId, req, () => Domain.OrderAction(s, u, shop, order, req));
 }));
+api.MapPost("/orders/{id}/warehouse/dispatch", async (string id, Store db, HttpContext ctx, WarehouseBridge bridge, CancellationToken ct) =>
+{
+    bridge.EnsureConfigured();
+    var command = db.Write(s =>
+    {
+        var shop = ShopFor(s, ctx);
+        var user = User(s, ctx);
+        Domain.Role(user, "admin", "ops");
+        var order = OrderFor(s, shop, id);
+        Domain.Require(!s.Settings.Frozen && order.ReleaseId.Length > 0 && order.PackageState == "RELEASED" &&
+            order.ReservationState == "Active" && !order.CancelPending && !order.HoldAcknowledged,
+            "Cần lệnh kho còn hiệu lực và chưa có yêu cầu hủy.", 409);
+        Domain.Require(order.Lines.Count is > 0 and <= 100 && order.Lines.All(line =>
+            line.Uom == "EA" && !line.SerialRequired && line.Qty > 0 && line.Qty <= int.MaxValue && line.Qty == decimal.Truncate(line.Qty)),
+            "Chỉ hỗ trợ tối đa 100 dòng EA nguyên, không yêu cầu serial.", 409);
+        if (order.WarehouseLocations is null)
+        {
+            order.WarehouseLocations = order.Lines.Select(x => x.SkuId).Distinct(StringComparer.Ordinal)
+                .ToDictionary(sku => sku, bridge.LocationFor, StringComparer.Ordinal);
+            Domain.Log(s, shop.Id, order.Id, "WarehouseDispatchRequested", user.Id, "WMS", "Pending",
+                order.ReleaseId, "Đã lưu vị trí xuất để gửi lại cùng lệnh.");
+        }
+        return new WarehouseRelease(shop.WarehouseId, order.ReleaseId, order.ReleaseVersion, order.Id,
+            order.Lines.Select(x => new WarehouseReleaseItem(x.SourceLineId, x.SkuId, order.WarehouseLocations[x.SkuId], (int)x.Qty)).ToArray());
+    });
+    return Results.Ok(await bridge.DispatchAsync(command, ct));
+});
+api.MapPost("/orders/{id}/warehouse/sync", async (string id, Store db, HttpContext ctx, WarehouseBridge bridge, CancellationToken ct) =>
+{
+    var releaseId = db.Read(s =>
+    {
+        var shop = ShopFor(s, ctx);
+        var user = User(s, ctx);
+        Domain.Role(user, "admin", "ops", "checker");
+        var order = OrderFor(s, shop, id);
+        Domain.Require(!s.Settings.Frozen && order.WarehouseLocations is not null && order.ReleaseId.Length > 0,
+            "Đơn chưa được gửi WMS hoặc nguồn đang freeze.", 409);
+        return order.ReleaseId;
+    });
+    var result = await bridge.GetAsync(releaseId, ct);
+    return Results.Ok(db.Write(s =>
+    {
+        var shop = ShopFor(s, ctx);
+        var user = User(s, ctx);
+        var order = OrderFor(s, shop, id);
+        Domain.Require(!s.Settings.Frozen && order.ReleaseId == result.ReleaseId &&
+            result.Lines.Select(x => x.DemandLineId).Order(StringComparer.Ordinal)
+                .SequenceEqual(order.Lines.Select(x => x.SourceLineId).Order(StringComparer.Ordinal)),
+            "Chứng cứ WMS không khớp các dòng lệnh kho.", 409);
+        var evidence = string.Join(", ", result.Lines.Select(x => $"{x.Code}: {x.Status}"));
+        void Record(string action)
+        {
+            var requestId = $"wms:{releaseId}:{action}";
+            Domain.OrderAction(s, user, shop, order, new ActionRequest(requestId, order.Version, action, evidence, OccurredAt: Domain.Now()));
+        }
+        if (result.Lines.All(x => x.Status == "Cancelled") && order.CancelPending && !order.HoldAcknowledged)
+            Record("HOLD_ACK");
+        if (result.Lines.All(x => x.Status is "Packed" or "HandedOver") && order.PackageState == "RELEASED")
+            Record("PACKED");
+        if (result.Lines.All(x => x.Status == "HandedOver") && order.PackageState == "PACKED")
+            Record("HANDED_OVER");
+        return new { order, warehouse = result };
+    }));
+});
 api.MapPost("/cases/{id}/actions", (string id, CaseRequest req, Store db, HttpContext ctx) => db.Write(s =>
 {
     var shop = ShopFor(s, ctx); var u = User(s, ctx); Domain.Role(u, "admin", "ops", "checker");

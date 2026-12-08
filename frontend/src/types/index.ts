@@ -6,6 +6,7 @@ export interface Order {
   id: string; shopId: string; sourceOrderId: string; sourceRevision: number; sourceState: string; orderAt: string; batchId: string;
   version: number; status: string; packageState: string; paymentState: string; holdReason: string;
   reservationId: string; reservationState: string; reservationExpiresAt: string | null; releaseId: string; releaseVersion: number;
+  warehouseLocations?: Record<string, string> | null;
   deadlineAt: string; cancelPending: boolean; holdAcknowledged: boolean; lines: Line[];
 }
 export interface Sku { legalEntityId: string; skuId: string; name: string; uom: string; serialRequired: boolean }
@@ -18,6 +19,7 @@ export interface Case { id: string; shopId: string; orderId: string; batchId: st
 export interface Journal { id: string; aggregateId: string; type: string; actor: string; source: string; occurredAt: string; recordedAt: string; version: number; correlationId: string; decision: string; evidence: string }
 export interface Settings { mode: string; authority: string; frozen: boolean; version: number; proposedBy: string; checkpoint: string; timezone: string }
 export interface Workspace {
+  warehouseIntegrationEnabled: boolean;
   shop: Shop; orders: Order[]; skus: Sku[]; mappings: Mapping[]; stocks: Stock[]; batches: BatchSummary[]; cases: Case[];
   events: Journal[]; settings: Settings; users: User[];
   stockEntries: { id: string; orderId: string; skuId: string; action: string; qty: number; at: string; reference: string }[];
