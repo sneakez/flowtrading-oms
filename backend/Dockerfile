@@ -11,5 +11,6 @@ ENV urls=http://0.0.0.0:8080 DataPath=/app/data/nexus-oms.db
 COPY --from=build /out ./
 RUN mkdir -p /app/data && chown app:app /app/data
 USER $APP_UID
+ENV HOME=/app/data
 EXPOSE 8080
 ENTRYPOINT ["dotnet", "NexusOms.Api.dll"]

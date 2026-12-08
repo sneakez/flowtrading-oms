@@ -57,7 +57,13 @@ public static class Csv
     private static string Escape(object? value)
     {
         string s = Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
-        if (value is string && s.TrimStart().Length > 0 && "=+-@\t\r".Contains(s.TrimStart()[0])) s = "'" + s;
+        if (value is string)
+        {
+            var trimmed = s.AsSpan().TrimStart();
+            if (s.StartsWith('\t') || s.StartsWith('\r') || s.StartsWith('\n') ||
+                (!trimmed.IsEmpty && "=+-@".Contains(trimmed[0])))
+                s = "'" + s;
+        }
         return "\"" + s.Replace("\"", "\"\"") + "\"";
     }
 }

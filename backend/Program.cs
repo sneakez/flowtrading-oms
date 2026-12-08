@@ -8,6 +8,15 @@ using Microsoft.AspNetCore.Identity;
 using NexusOms;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("sign-in", context => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "local",
+        _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1) }));
+});
+builder.Services.AddProblemDetails();
+builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.MaxDepth = 32);
 SQLitePCL.Batteries_V2.Init();
 builder.WebHost.UseUrls(builder.Configuration["urls"] ?? "http://127.0.0.1:5080");
 builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 3_000_000);
@@ -19,6 +28,7 @@ builder.Services.AddSingleton(new Store(dataPath));
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(o =>
 {
     o.Cookie.Name = "nexus-local-session"; o.Cookie.HttpOnly = true; o.Cookie.SameSite = SameSiteMode.Strict;
+    o.Cookie.SecurePolicy = builder.Environment.IsDevelopment() ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
     o.ExpireTimeSpan = TimeSpan.FromHours(8); o.SlidingExpiration = false;
     o.Events.OnRedirectToLogin = c => { c.Response.StatusCode = 401; return Task.CompletedTask; };
     o.Events.OnRedirectToAccessDenied = c => { c.Response.StatusCode = 403; return Task.CompletedTask; };
@@ -26,7 +36,25 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
 builder.Services.AddAuthorization();
 builder.Services.AddHttpClient<WarehouseBridge>(client => client.Timeout = TimeSpan.FromSeconds(8))
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.WebHost.ConfigureKestrel(options =>
+{
+    options.AddServerHeader = false;
+});
 var app = builder.Build();
+app.Use(async (context, next) =>
+{
+    context.Response.OnStarting(() =>
+    {
+        context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        if (context.Request.Path.StartsWithSegments("/api") || context.Request.Path.StartsWithSegments("/internal"))
+            context.Response.Headers.CacheControl = "no-store";
+        return Task.CompletedTask;
+    });
+    await next();
+});
+app.UseExceptionHandler();
+app.UseRouting();
+app.UseRateLimiter();
 app.Use(async (ctx, next) =>
 {
     try
@@ -42,13 +70,15 @@ app.UseAuthentication(); app.UseAuthorization();
 app.MapGet("/api/health", () => new { status = "ok", mode = "Local", storage = "SQLite" });
 app.MapPost("/api/login", async (LoginRequest req, Store db, HttpContext ctx) =>
 {
+    if (!app.Environment.IsDevelopment() && req.Password == "LocalOms!2026")
+        return Results.Unauthorized();
     var user = db.Read(s => s.Users.Find(u => u.Id == req.Username));
     Domain.Require(user != null && new PasswordHasher<string>().VerifyHashedPassword(req.Username, user.PasswordHash, req.Password) != PasswordVerificationResult.Failed,
         "Sai tài khoản hoặc mật khẩu.", 401);
     var claims = new[] { new Claim(ClaimTypes.NameIdentifier, user!.Id) };
     await ctx.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme)));
     return Results.Ok(new { user.Id, user.Name, user.Role });
-});
+}).RequireRateLimiting("sign-in");
 var api = app.MapGroup("/api").RequireAuthorization();
 api.AddEndpointFilter(async (context, next) =>
 {

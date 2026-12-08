@@ -15,7 +15,10 @@ const now = new Date().toISOString();
 const future = new Date(Date.now() + 86400000).toISOString();
 const from = new Date(Date.now() - 86400000).toISOString();
 async function start() {
-  child = spawn('dotnet', [apiDll, '--urls', base, '--DataPath', join(testDir, 'test.db')], { cwd: backend, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  child = spawn('dotnet', [apiDll, '--urls', base, '--DataPath', join(testDir, 'test.db')], {
+    cwd: backend, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, DOTNET_ENVIRONMENT: 'Development', ASPNETCORE_ENVIRONMENT: 'Development' },
+  });
   child.stdout.on('data', d => { output += d; }); child.stderr.on('data', d => { output += d; });
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {

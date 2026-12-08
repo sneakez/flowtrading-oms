@@ -10,7 +10,7 @@ App cần 2 biến môi trường để kết nối Supabase:
 
 ```
 VITE_SUPABASE_URL=https://xxxxx.supabase.co
-VITE_SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5...
+VITE_SUPABASE_ANON_KEY=<YOUR_SUPABASE_PUBLIC_KEY>
 ```
 
 **Trên Antigravity:** Tạo file `.env` ở thư mục gốc, điền URL và anon key từ Supabase Dashboard (Project Settings > API).

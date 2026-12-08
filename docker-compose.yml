@@ -1,5 +1,13 @@
+x-runtime: &runtime
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+
 services:
   frontend:
+    <<: *runtime
+    tmpfs:
+      - /tmp:mode=1777
     build: ./frontend
     ports:
       - "127.0.0.1:5173:8080"
@@ -13,8 +21,12 @@ services:
       retries: 4
       start_period: 20s
   backend:
+    <<: *runtime
+    tmpfs:
+      - /tmp:mode=1777
     build: ./backend
     environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
       urls: http://0.0.0.0:8080
       DataPath: /app/data/nexus-oms.db
     ports:
