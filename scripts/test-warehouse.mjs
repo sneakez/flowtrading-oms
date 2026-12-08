@@ -172,7 +172,7 @@ try {
     WmsSecurity__DataProtectionPath: join(data, 'wms-keys') };
   await start(wmsDll, wms, '/health', wmsEnv);
   await signInWarehouse();
-  await start(omsDll, oms, '/api/health', { DataPath: join(data, 'oms.db'), Wms__BaseUrl: wms,
+  await start(omsDll, oms, '/api/health', { ...demo, DataPath: join(data, 'oms.db'), Wms__BaseUrl: wms,
     Wms__Token: token, Wms__DefaultLocation: 'A-02-04' });
   const catalog = await prepareCatalog(new Date(Date.now() - 86400000).toISOString());
   let order = await seedOms(catalog);
