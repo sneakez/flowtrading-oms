@@ -25,6 +25,9 @@ let warehouseCookie = '';
 let warehouseCsrf = '';
 let checks = 0;
 const sku = 'NXS-CBL-008';
+const gtinBody = String(Date.now()).slice(-12).padStart(12, '0');
+const gtinCheckDigit = (10 - [...gtinBody].reverse().reduce((sum, digit, index) => sum + Number(digit) * (index % 2 === 0 ? 3 : 1), 0) % 10) % 10;
+const uniqueGtin = gtinBody + gtinCheckDigit;
 const legalEntity = 'LE-DEMO';
 const sourceShop = 'SHOP-DEMO';
 const financeShop = 'TIKTOK-HCM';
@@ -87,24 +90,35 @@ function sessionHeader(response) {
 
 async function prepareCatalog(from) {
   if (!pimDll) return { sku, name: 'Test cable', uom: 'EA', listingId: 'LIST', variantId: 'VAR', mappingVersion: 1, effectiveAt: from };
-  await start(pimDll, pim, '/health', { ...demo, ConnectionStrings__PimDb: 'Data Source=' + join(data, 'pim.db') });
+  await start(pimDll, pim, '/health', {
+    ...demo,
+    ConnectionStrings__PimDb: 'Data Source=' + join(data, 'pim.db'),
+    DataProtection__Path: join(data, 'pim-keys'),
+  });
   async function signIn(username) {
     const login = await call(pim, '/api/pim/auth/login', { username, password: 'PimDemo!2026' });
     return { Cookie: sessionHeader(login.response), 'X-CSRF-Token': login.payload.csrfToken };
   }
   const editor = await signIn('editor');
   const approver = await signIn('approver');
+  const catalogAdmin = await signIn('admin');
   const write = async (path, body, status, headers, key = crypto.randomUUID()) =>
     (await call(pim, '/api/pim' + path, body, status, { ...headers, 'Idempotency-Key': key })).payload;
   const product = await write('/products', {
     legalEntityId: 'DEMO-ENTITY', sku, name: 'Cable from PIM', family: 'Cables', brandCode: 'uat', uom: 'EA',
-    gtin: '0194253847625', netWeight: 0.2, grossWeight: 0.3, length: 10, width: 5, height: 3,
+    gtin: uniqueGtin, netWeight: 0.2, grossWeight: 0.3, length: 10, width: 5, height: 3,
     countryOfOrigin: 'VN', returnPolicy: 'UAT return policy', contactEmail: 'uat@example.test',
-    currency: 'VND', costMinor: 10000, salePriceMinor: 40000, sellerFeeRate: 0.1, voucherFundingMinor: 0,
-  }, 201, editor);
-  await write('/assets', { legalEntityId: 'DEMO-ENTITY', productId: product.id, code: 'uat-main',
-    label: 'UAT asset', mimeType: 'image/png', sizeBytes: 1, checksum: 'uat-only', isMain: true }, 201, editor);
-  const reviewed = await write(`/products/${product.id}/submit-review`, { expectedVersion: product.version }, 200, editor);
+    currency: 'VND', costMinor: 10000, salePriceMinor: 40000, sellerFeeRate: 0.1,
+    voucherFundingMinor: 0, minimumMarginRate: 0, otherCostsMinor: 0,
+  }, 201, catalogAdmin);
+  const image = new FormData();
+  image.set('legalEntityId', 'DEMO-ENTITY'); image.set('productId', product.id);
+  image.set('code', 'uat-main'); image.set('label', 'UAT asset'); image.set('isMain', 'true');
+  image.set('file', new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==', 'base64')], { type: 'image/png' }), 'uat.png');
+  const assetResponse = await fetch(pim + '/api/pim/assets/upload', { method: 'POST', headers: { ...editor, 'Idempotency-Key': crypto.randomUUID() }, body: image });
+  assert.equal(assetResponse.status, 201, `PIM asset upload ${assetResponse.status}: ${await assetResponse.text()}`); checks++;
+  const readyProduct = (await call(pim, `/api/pim/products/${product.id}`, undefined, 200, editor)).payload;
+  const reviewed = await write(`/products/${product.id}/submit-review`, { expectedVersion: readyProduct.version }, 200, editor);
   const approved = await write(`/products/${product.id}/approve`, { expectedVersion: reviewed.version, acceptedWarnings: [] }, 200, approver);
   const mapping = await write('/mappings', { legalEntityId: 'DEMO-ENTITY', productId: product.id, channel: 'TIKTOK',
     shopId: sourceShop, listingId: 'LIST', variantId: 'VAR', effectiveAt: from, uom: product.uom }, 200, editor);
@@ -144,7 +158,11 @@ async function seedOms(catalog) {
 }
 
 async function recordFinance(order, warehouseReceipt) {
-  await start(financeDll, finance, '/health', { ...demo, ConnectionStrings__FinanceDb: 'Data Source=' + join(data, 'finance.db') });
+  await start(financeDll, finance, '/health', {
+    ...demo,
+    ConnectionStrings__FinanceDb: 'Data Source=' + join(data, 'finance.db'),
+    DataProtection__Path: join(data, 'finance-keys'),
+  });
   const login = await call(finance, '/api/auth/login', { username: 'maker', password: 'FinanceDemo!2026' }, 200, { 'X-Finance-Client': 'web' });
   const headers = { Cookie: sessionHeader(login.response), 'X-Finance-Client': 'web' };
   const write = async (path, body, status = 200) => (await call(finance, '/api/finance/extensions' + path, body, status, headers)).payload;
