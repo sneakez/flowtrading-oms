@@ -48,7 +48,8 @@ function AppInner() {
   const [booting, setBooting] = useState(true); const [bootError, setBootError] = useState('');
   const [shopId, setShopId] = useState(''); const [data, setData] = useState<Workspace | null>(null);
   const [page, setPage] = useState<Page>('orders'); const [search, setSearch] = useState('');
-  const [selected, setSelected] = useState(''); const [mobile, setMobile] = useState(false);
+  const [selected, setSelected] = useState('');
+  const mobileNav = useRef<HTMLDialogElement>(null);
   const [loading, setLoading] = useState(false); const [dataError, setDataError] = useState(''); const generation = useRef(0);
   const loadSession = useCallback(async () => {
     setBootError('');
@@ -65,6 +66,12 @@ function AppInner() {
     finally { if (current === generation.current) setLoading(false); }
   }, [shopId]);
   useEffect(() => { setData(null); setSelected(''); void refresh(); }, [refresh]);
+  useEffect(() => {
+    const desktop = window.matchMedia('(min-width: 1024px)');
+    const closeOnDesktop = () => { if (desktop.matches) mobileNav.current?.close(); };
+    desktop.addEventListener('change', closeOnDesktop);
+    return () => desktop.removeEventListener('change', closeOnDesktop);
+  }, []);
   async function run(work: () => Promise<unknown>, message = 'Đã ghi nhận.') {
     try { await work(); await refresh(); toast(message); }
     catch (e) { toast(e instanceof Error ? e.message : 'Thao tác thất bại.', 'error'); await refresh(); }
@@ -72,27 +79,44 @@ function AppInner() {
   if (booting) return <div className="p-12 text-center" role="status">Đang kiểm tra phiên local…</div>;
   if (!session) return <>{bootError && <div role="alert" className="bg-amber-50 p-3 text-center text-sm">{bootError} <button className="underline" onClick={loadSession}>Thử lại</button></div>}<Login onLogin={loadSession} /></>;
   const meta = pages.find(p => p.id === page)!; const order = data?.orders.find(o => o.id === selected);
-  const changePage = (next: Page) => { setPage(next); setSearch(''); setMobile(false); };
-  return <div className="min-h-screen flex bg-ink-50">
-    {mobile && <button aria-label="Đóng điều hướng" className="fixed inset-0 bg-black/40 z-30 lg:hidden" onClick={() => setMobile(false)} />}
-    <aside className={`fixed inset-y-0 left-0 z-40 w-64 bg-ink-950 text-white flex flex-col transition-transform lg:translate-x-0 ${mobile ? 'translate-x-0' : '-translate-x-full'}`}>
-      <div className="px-6 py-7 flex items-center gap-3"><div className="bg-brand-600 p-2 rounded-lg"><Boxes size={22} /></div><div><strong className="text-lg tracking-tight">NexusOMS</strong><div className="text-xs text-ink-300 mt-1">Standalone / Local</div></div><button className="lg:hidden ml-auto" aria-label="Đóng menu" onClick={() => setMobile(false)}><X size={18}/></button></div>
-      <p className="px-6 text-[10px] uppercase tracking-[.15em] text-ink-400 mb-3">Vận hành đơn hàng</p>
-      <nav aria-label="Điều hướng chính" className="px-3 space-y-1 flex-1">{pages.map(p => <button key={p.id} onClick={() => changePage(p.id)} aria-current={page === p.id ? 'page' : undefined} className={`w-full flex items-center gap-3 rounded-lg px-3 py-3 text-sm text-left ${page === p.id ? 'bg-brand-600 text-white' : 'text-ink-300 hover:bg-ink-800'}`}><p.icon size={18}/>{p.title}</button>)}</nav>
-      <div className="m-4 p-3 rounded-lg bg-ink-900 text-xs text-ink-300 leading-5">Một nguồn tồn có thẩm quyền.<br/>Không có kết nối sàn trực tiếp.</div>
-      <div className="p-5 border-t border-ink-800 flex items-center justify-between"><div><p className="text-sm">{session.user.name}</p><p className="text-xs text-ink-400 mt-1">{session.user.role}</p></div><button aria-label="Đăng xuất" onClick={() => run(async () => { await api('/logout', {}); setSession(null); setData(null); setShopId(''); })}><LogOut size={18}/></button></div>
-    </aside>
-    <div className="lg:ml-64 min-w-0 flex-1">
-      <header className="bg-white border-b border-ink-200 px-5 lg:px-8 py-5 flex flex-wrap items-center gap-4">
-        <button className="lg:hidden" aria-label="Mở menu" onClick={() => setMobile(true)}><Menu size={22}/></button>
-        <div className="flex-1 min-w-48"><h1 className="text-xl">{meta.title}</h1><p className="text-sm text-ink-500 mt-1">{meta.sub}</p></div>
-        <label className="text-xs text-ink-500">Phạm vi shop<select aria-label="Phạm vi shop" className="input mt-1 max-w-72" value={shopId} onChange={e => setShopId(e.target.value)}>{session.shops.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
-        <button className="btn-secondary" aria-label="Tải lại dữ liệu" onClick={refresh} disabled={loading}><RefreshCw size={16} className={loading ? 'animate-spin' : ''}/></button>
+  const changePage = (next: Page) => { setPage(next); setSearch(''); mobileNav.current?.close(); };
+  const navigation = (isMobile: boolean) => <>
+    <div className="oms-sidebar-brand">
+      <span className="oms-brand-mark" aria-hidden="true">N</span>
+      <div><strong>NexusOMS</strong><p>Điều phối đơn hàng</p></div>
+      {isMobile && <button className="oms-menu-close" aria-label="Đóng menu" onClick={() => mobileNav.current?.close()}><X size={20}/></button>}
+    </div>
+    <nav aria-label="Điều hướng chính" className="oms-navigation">
+      {pages.map(p => <button key={p.id} onClick={() => changePage(p.id)} aria-current={page === p.id ? 'page' : undefined}><p.icon size={20} aria-hidden="true"/>{p.title}</button>)}
+    </nav>
+    <div className="oms-sidebar-account">
+      <div><p>{session.user.name}</p><small>{session.user.role}</small></div>
+      <button className="oms-menu-close" aria-label="Đăng xuất" onClick={() => run(async () => { await api('/logout', {}); setSession(null); setData(null); setShopId(''); })}><LogOut size={18}/></button>
+    </div>
+  </>;
+  return <div className="oms-shell">
+    <aside className="oms-sidebar hidden lg:flex">{navigation(false)}</aside>
+    <dialog ref={mobileNav} id="oms-mobile-nav" aria-label="Điều hướng OMS" className="oms-sidebar oms-mobile-nav">
+      {navigation(true)}
+    </dialog>
+    <div className="min-w-0 flex-1">
+      <header className="oms-topbar">
+        <button className="btn-secondary oms-topbar-icon lg:hidden" aria-label="Mở menu" aria-haspopup="dialog" aria-controls="oms-mobile-nav" onClick={() => mobileNav.current?.showModal()}><Menu size={20}/></button>
+        <span>OMS · Điều phối đơn hàng</span>
+        <button className="btn-secondary oms-topbar-icon ml-auto" aria-label="Tải lại dữ liệu" onClick={refresh} disabled={loading}><RefreshCw size={16} className={loading ? 'animate-spin' : ''}/></button>
       </header>
-      <main className="p-5 lg:p-8 space-y-6">
+      <main className="oms-main">
+        <div><h1 className="oms-page-title">{meta.title}</h1><p className="text-sm text-ink-500 mt-1">{meta.sub}</p></div>
+        <div className="oms-scope" aria-label="Phạm vi vận hành">
+          <label>Shop<select aria-label="Phạm vi shop" className="input" value={shopId} onChange={e => setShopId(e.target.value)}>{session.shops.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+          {data && <>
+            <span>Kênh <strong>{data.shop.channel}</strong></span>
+            <span>Kho <strong>{data.shop.warehouseId}</strong></span>
+            <span className={`badge normal-case ${data.settings.frozen ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-800'}`}>{data.settings.frozen ? 'Nguồn đang freeze' : 'Inventory Lite đang hoạt động'}</span>
+          </>}
+        </div>
         {dataError && <div className="bg-rose-50 text-rose-700 p-4 rounded-xl" role="alert">{dataError}</div>}
         {!data ? <p role="status">{loading ? 'Đang tải dữ liệu…' : 'Chưa có dữ liệu để hiển thị.'}</p> : <>
-          <div className="flex flex-wrap gap-2 text-xs"><span className="badge bg-white">{data.shop.channel}</span><span className="badge bg-white">{data.shop.warehouseId}</span><span className={`badge ${data.settings.frozen ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-800'}`}>{data.settings.frozen ? 'Nguồn đang freeze' : 'Inventory Lite đang hoạt động'}</span></div>
           {(page === 'orders' || page === 'allocation') && <OrdersView data={data} search={search} setSearch={setSearch} allocation={page === 'allocation'} onOpen={setSelected} onImport={() => changePage('imports')}/>}
           {page === 'imports' && <ImportsView key={shopId} data={data} user={session.user} refresh={refresh}/>}
           {page === 'cases' && <CasesView data={data} user={session.user} run={run} onOpen={setSelected}/>}

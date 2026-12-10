@@ -9,7 +9,15 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
   </dialog>;
 }
 export function Table({ headers, children, empty }: { headers: string[]; children: ReactNode; empty?: boolean }) {
-  return <div className="card overflow-x-auto"><table className="w-full text-sm text-left"><thead className="bg-ink-50 text-ink-500"><tr>{headers.map(h => <th key={h} className="px-4 py-3 font-medium whitespace-nowrap">{h}</th>)}</tr></thead><tbody className="divide-y divide-ink-100">{empty ? <tr><td className="px-5 py-10 text-center text-ink-500" colSpan={headers.length}>Chưa có dữ liệu trong phạm vi này.</td></tr> : children}</tbody></table></div>;
+  return <div className="card overflow-hidden">
+    <div className="overflow-x-auto">
+      <table className="w-full text-sm text-left">
+        <thead className="bg-ink-50 text-ink-500"><tr>{headers.map(h => <th key={h} scope="col" className="px-4 py-3 font-medium whitespace-nowrap">{h}</th>)}</tr></thead>
+        <tbody className="divide-y divide-ink-100">{!empty && children}</tbody>
+      </table>
+    </div>
+    {empty && <p className="px-5 py-10 text-center text-sm text-ink-500">Chưa có dữ liệu trong phạm vi này.</p>}
+  </div>;
 }
 export function Badge({ children }: { children: ReactNode }) { return <span className="badge bg-ink-50 text-ink-700 normal-case">{children}</span>; }
 export function Stats({ items }: { items: { label: string; value: string | number }[] }) {
