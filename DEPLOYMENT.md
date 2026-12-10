@@ -23,3 +23,5 @@ Dùng volume mới cho cấu hình shop mới. `OmsUsers__0__ShopIds__0` phải 
 ## Phần cần cấu hình thêm
 
 Kết nối WMS chỉ bật sau khi cấp URL HTTPS và token riêng.
+
+Để nhận mapping đã duyệt từ PIM, cấp `PimIntegration__Enabled=true`, `PimIntegration__Token`, `PimIntegration__SourceLegalEntityId`, `PimIntegration__SourceShopId` và `PimIntegration__TargetShopId`. Shop đích phải có kênh tương ứng trong OMS. Chỉ forward `/internal/contracts/H03/events` trong mạng tích hợp. OMS sẽ đồng bộ mã SKU, phiên bản và thời hạn của mapping; những shop chưa bật tích hợp vẫn dùng luồng nhập CSV.

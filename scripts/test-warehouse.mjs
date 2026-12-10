@@ -18,6 +18,7 @@ const oms = 'http://127.0.0.1:65080';
 const pim = 'http://127.0.0.1:65212';
 const finance = 'http://127.0.0.1:65216';
 const token = crypto.randomUUID();
+const pimToken = crypto.randomUUID();
 const children = [];
 let logs = '';
 let cookie = '';
@@ -88,12 +89,24 @@ function sessionHeader(response) {
   return response.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
 }
 
+async function until(check, label) {
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    const value = await check();
+    if (value) return value;
+    await new Promise(resolve => setTimeout(resolve, 300));
+  }
+  throw new Error(`Timed out waiting for ${label}`);
+}
+
 async function prepareCatalog(from) {
   if (!pimDll) return { sku, name: 'Test cable', uom: 'EA', listingId: 'LIST', variantId: 'VAR', mappingVersion: 1, effectiveAt: from };
   await start(pimDll, pim, '/health', {
     ...demo,
     ConnectionStrings__PimDb: 'Data Source=' + join(data, 'pim.db'),
     DataProtection__Path: join(data, 'pim-keys'),
+    OmsIntegration__Enabled: 'true', OmsIntegration__Endpoint: oms + '/internal/contracts/H03/events',
+    OmsIntegration__Token: pimToken, OmsIntegration__LegalEntityId: 'DEMO-ENTITY', OmsIntegration__ShopId: sourceShop,
   });
   async function signIn(username) {
     const login = await call(pim, '/api/pim/auth/login', { username, password: 'PimDemo!2026' });
@@ -126,14 +139,25 @@ async function prepareCatalog(from) {
     mappingId: mapping.id, expectedProductVersion: approved.version };
   const exported = await write('/exports', exportInput, 200, approver, 'commerce-uat-export');
   assert.equal((await write('/exports', exportInput, 200, approver, 'commerce-uat-export')).id, exported.id);
+  const outbox = async () => (await call(pim, '/api/pim/outbox?legalEntityId=DEMO-ENTITY', undefined, 200, catalogAdmin)).payload;
+  const byStatus = (items, status) => items.find(item => {
+    const event = JSON.parse(item.payloadJson);
+    return event.data.skuId === product.id && event.data.status === status;
+  });
+  await until(async () => (byStatus(await outbox(), 'ACTIVE')?.attempts ?? 0) > 0, 'first delivery while OMS is stopped');
   return { sku: product.sku, name: product.name, uom: product.uom, listingId: mapping.listingId,
-    variantId: mapping.variantId, mappingVersion: mapping.mappingVersion, effectiveAt: new Date(mapping.effectiveAt).toISOString() };
+    variantId: mapping.variantId, mappingVersion: mapping.mappingVersion, effectiveAt: new Date(mapping.effectiveAt).toISOString(),
+    confirmed: async status => {
+      const row = byStatus(await outbox(), status);
+      return row?.processedAt && JSON.parse(row.payloadJson);
+    },
+    withdraw: effectiveAt => write(`/mappings/${mapping.id}/supersede`, { expectedVersion: mapping.version, effectiveAt }, 200, editor) };
 }
 
 const orderColumns = 'legalEntityId,channel,shopId,sourceOrderId,sourceLineId,sourceRevision,sourceState,listingId,variantId,qty,netMinor,currency,orderAt';
-function orderCsv(catalog, id, quantity) {
+function orderCsv(catalog, id, quantity, orderAt = startTime) {
   return [legalEntity, 'TIKTOK', sourceShop, id, 'L1', 1, 'AWAITING_SHIPMENT',
-    catalog.listingId, catalog.variantId, quantity, 100000, 'VND', startTime].join(',');
+    catalog.listingId, catalog.variantId, quantity, 100000, 'VND', orderAt].join(',');
 }
 
 async function importOms(kind, columns, row) {
@@ -147,12 +171,26 @@ async function importOms(kind, columns, row) {
 async function seedOms(catalog) {
   const login = await call(oms, '/api/login', { username: 'admin', password: 'LocalOms!2026' }, 200, { 'X-Nexus-Request': '1' });
   cookie = sessionHeader(login.response);
-  const batches = [
+  const batches = pimDll ? [] : [
     ['sku', 'legalEntityId,skuId,name,uom,serialRequired', `${legalEntity},${catalog.sku},${catalog.name},${catalog.uom},false`],
     ['mapping', 'legalEntityId,channel,shopId,listingId,variantId,skuId,mappingVersion,effectiveAt', `${legalEntity},TIKTOK,${sourceShop},${catalog.listingId},${catalog.variantId},${catalog.sku},${catalog.mappingVersion},${catalog.effectiveAt}`],
+  ];
+  if (pimDll) {
+    const event = await until(() => catalog.confirmed('ACTIVE'), 'PIM outbox acknowledgement');
+    const handoff = { event, sku: catalog.sku, productName: catalog.name, effectiveUntil: null };
+    const endpoint = '/internal/contracts/H03/events';
+    const headers = { 'X-Nexus-Request': '1', Authorization: 'Bearer ' + pimToken };
+    await call(oms, endpoint, handoff, 401, { 'X-Nexus-Request': '1' });
+    await call(oms, endpoint, handoff, 200, headers);
+    await call(oms, endpoint, { ...handoff, sku: 'DIFFERENT-SKU' }, 409, headers);
+    const projected = await omsRequest('/workspace');
+    assert.equal(projected.mappings.filter(item => item.listingId === catalog.listingId).length, 1);
+    assert.equal(projected.skus.find(item => item.skuId === catalog.sku).name, catalog.name);
+  }
+  batches.push(
     ['opening_stock', 'legalEntityId,warehouseId,locationId,skuId,sellablePhysical,nonSellablePhysical,reserved,buffer,snapshotAt', `${legalEntity},WH-DEMO,A-02-04,${catalog.sku},60,0,0,2,${startTime}`],
     ['orders', orderColumns, orderCsv(catalog, sourceOrderId, 3)],
-  ];
+  );
   for (const batch of batches) await importOms(...batch);
   return (await omsRequest('/workspace')).orders.find(item => item.sourceOrderId === sourceOrderId);
 }
@@ -190,9 +228,11 @@ try {
     WmsSecurity__DataProtectionPath: join(data, 'wms-keys') };
   await start(wmsDll, wms, '/health', wmsEnv);
   await signInWarehouse();
-  await start(omsDll, oms, '/api/health', { ...demo, DataPath: join(data, 'oms.db'), Wms__BaseUrl: wms,
-    Wms__Token: token, Wms__DefaultLocation: 'A-02-04' });
   const catalog = await prepareCatalog(new Date(Date.now() - 86400000).toISOString());
+  await start(omsDll, oms, '/api/health', { ...demo, DataPath: join(data, 'oms.db'), Wms__BaseUrl: wms,
+    Wms__Token: token, Wms__DefaultLocation: 'A-02-04', PimIntegration__Enabled: String(Boolean(pimDll)),
+    PimIntegration__Token: pimToken, PimIntegration__SourceLegalEntityId: 'DEMO-ENTITY',
+    PimIntegration__SourceShopId: sourceShop, PimIntegration__TargetShopId: sourceShop });
   let order = await seedOms(catalog);
   order = await action(order, 'RESERVE');
   assert.equal(order.status, 'Reserved');
@@ -260,6 +300,18 @@ try {
   assert.equal((await readBin()).onHand, before.onHand);
   assert.equal((await readBin()).reserved, before.reserved);
   if (financeDll) await recordFinance(order, rma);
+  if (pimDll) {
+    const effectiveUntil = new Date().toISOString();
+    await catalog.withdraw(effectiveUntil);
+    await until(() => catalog.confirmed('WITHDRAWN'), 'mapping withdrawal');
+    const later = new Date(Date.parse(effectiveUntil) + 1000).toISOString();
+    const preview = await omsRequest('/imports/preview', {
+      kind: 'orders', csv: orderColumns + '\r\n' + orderCsv(catalog, 'AFTER-MAPPING-WITHDRAWAL', 1, later),
+      fileName: 'test.csv', periodFrom: startTime, periodTo: new Date(Date.now() + 60_000).toISOString(),
+    });
+    assert.equal(preview.rows[0].classification, 'pending');
+    assert.equal((await omsRequest('/workspace')).orders.find(item => item.id === order.id).lines[0].skuId, sku);
+  }
   console.log(`${financeDll ? 'PIM → OMS → WMS → Finance handoff' : 'OMS + WMS HTTP pilot'} passed ${checks} HTTP checks. Isolated data: ${data}`);
 } catch (error) {
   console.error(logs.slice(-6000));

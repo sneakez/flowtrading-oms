@@ -82,6 +82,7 @@ app.Use(async (ctx, next) =>
 });
 app.UseAuthentication(); app.UseAuthorization();
 app.MapGet("/api/health", () => new { status = "ok", mode = "Local", storage = "SQLite" });
+app.MapPost("/internal/contracts/H03/events", PimMappings.Receive);
 app.MapPost("/api/login", async (LoginRequest req, Store db, HttpContext ctx) =>
 {
     if (string.IsNullOrWhiteSpace(req.Username) || req.Password is not { Length: > 0 and <= 128 } ||

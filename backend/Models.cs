@@ -21,7 +21,12 @@ public class State
 public record LocalUser(string Id, string Name, string Role, string PasswordHash, string[] ShopIds);
 public record Shop(string Id, string Name, string Channel, string LegalEntityId, string WarehouseId);
 public record Sku(string LegalEntityId, string SkuId, string Name, string Uom, bool SerialRequired);
-public record Mapping(string ShopId, string ListingId, string VariantId, string SkuId, int MappingVersion, string EffectiveAt);
+public record Mapping(string ShopId, string ListingId, string VariantId, string SkuId, int MappingVersion, string EffectiveAt,
+    string? EffectiveUntil = null, string? PimProductId = null)
+{
+    public bool IsEffectiveAt(DateTimeOffset date) => DateTimeOffset.Parse(EffectiveAt) <= date &&
+        (EffectiveUntil is null || DateTimeOffset.Parse(EffectiveUntil) > date);
+}
 public class Stock
 {
     public string LegalEntityId { get; set; } = "";

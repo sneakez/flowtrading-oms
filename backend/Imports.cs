@@ -137,7 +137,7 @@ public static class Imports
                         var date = DateTimeOffset.Parse(Timestamp(r, "orderAt"));
                         Domain.Require(date >= DateTimeOffset.Parse(batch.PeriodFrom) && date < DateTimeOffset.Parse(batch.PeriodTo), "Đơn ngoài kỳ khai báo");
                         var mapped = state.Mappings.Where(m => m.ShopId == shop.Id && m.ListingId == V(r, "listingId") && m.VariantId == V(r, "variantId")
-                            && DateTimeOffset.Parse(m.EffectiveAt) <= date).OrderByDescending(m => m.MappingVersion).FirstOrDefault();
+                            && m.IsEffectiveAt(date)).OrderByDescending(m => m.MappingVersion).FirstOrDefault();
                         if (mapped == null) { r.Classification = "pending"; r.Reason = "Thiếu ánh xạ SKU có hiệu lực"; }
                         if (Domain.NormalState(shop.Channel, V(r, "sourceState")) == "Unknown") { r.Classification = "pending"; r.Reason = "Unknown: trạng thái nguồn chưa có mapping"; }
                         _ = revision;
@@ -158,7 +158,7 @@ public static class Imports
                             bool same = exact.SkuId == V(r, "skuId") && DateTimeOffset.Parse(exact.EffectiveAt) == DateTimeOffset.Parse(V(r, "effectiveAt"));
                             r.Classification = same ? "duplicate" : "rejected"; r.Reason = same ? "Mapping đã có" : "Xung đột cùng phiên bản mapping";
                         }
-                        else if (previous.Count > 0) Domain.Require(version > previous.Max(m => m.MappingVersion)
+                        else if (previous.Count > 0) Domain.Require(previous.All(m => m.PimProductId is null) && version > previous.Max(m => m.MappingVersion)
                             && DateTimeOffset.Parse(V(r, "effectiveAt")) >= previous.Max(m => DateTimeOffset.Parse(m.EffectiveAt)), "Mapping version/thời gian phải tăng");
                         break;
                     case "opening_stock":
@@ -235,7 +235,7 @@ public static class Imports
                 foreach (var r in group)
                 {
                     var m = state.Mappings.Where(m => m.ShopId == shop.Id && m.ListingId == V(r, "listingId") && m.VariantId == V(r, "variantId")
-                        && DateTimeOffset.Parse(m.EffectiveAt) <= DateTimeOffset.Parse(order.OrderAt)).MaxBy(m => m.MappingVersion)!;
+                        && m.IsEffectiveAt(DateTimeOffset.Parse(order.OrderAt))).MaxBy(m => m.MappingVersion)!;
                     var sku = state.Skus.Single(s => s.LegalEntityId == shop.LegalEntityId && s.SkuId == m.SkuId);
                     order.Lines.Add(new(V(r, "sourceLineId"), m.ListingId, m.VariantId, m.SkuId, m.MappingVersion,
                         sku.Uom, sku.SerialRequired, Number(r, "qty", true), long.Parse(V(r, "netMinor")), V(r, "currency")));
