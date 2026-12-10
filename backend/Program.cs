@@ -24,7 +24,21 @@ var dataPath = builder.Configuration["DataPath"] ?? Path.Combine(builder.Environ
 var keyPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(dataPath))!, "keys");
 Directory.CreateDirectory(keyPath);
 builder.Services.AddDataProtection().PersistKeysToFileSystem(new DirectoryInfo(keyPath));
-builder.Services.AddSingleton(new Store(dataPath));
+var productionShops = builder.Environment.IsDevelopment() ? null : builder.Configuration.GetSection("OmsShops").Get<List<Shop>>() ?? [];
+var productionUsers = builder.Environment.IsDevelopment() ? null : builder.Configuration.GetSection("OmsUsers").Get<List<LocalUser>>() ?? [];
+if (productionShops is not null && productionUsers is not null)
+{
+    var shopIds = productionShops.Select(shop => shop.Id).ToHashSet(StringComparer.Ordinal);
+    if (shopIds.Count == 0 || shopIds.Count != productionShops.Count ||
+        productionShops.Any(shop => new[] { shop.Id, shop.Name, shop.Channel, shop.LegalEntityId, shop.WarehouseId }.Any(string.IsNullOrWhiteSpace)) ||
+        !productionUsers.Any(user => user.Role == "admin") ||
+        productionUsers.Select(user => user.Id).Distinct(StringComparer.Ordinal).Count() != productionUsers.Count ||
+        productionUsers.Any(user => string.IsNullOrWhiteSpace(user.Id) || string.IsNullOrWhiteSpace(user.Name) ||
+            string.IsNullOrWhiteSpace(user.PasswordHash) || user.Role is not ("admin" or "ops" or "checker" or "viewer") ||
+            user.ShopIds is not { Length: > 0 } || user.ShopIds.Any(id => !shopIds.Contains(id))))
+        throw new InvalidOperationException("Configure valid OmsShops and OmsUsers before starting OMS outside Development.");
+}
+builder.Services.AddSingleton(new Store(dataPath, productionShops, productionUsers));
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(o =>
 {
     o.Cookie.Name = "nexus-local-session"; o.Cookie.HttpOnly = true; o.Cookie.SameSite = SameSiteMode.Strict;
@@ -70,8 +84,8 @@ app.UseAuthentication(); app.UseAuthorization();
 app.MapGet("/api/health", () => new { status = "ok", mode = "Local", storage = "SQLite" });
 app.MapPost("/api/login", async (LoginRequest req, Store db, HttpContext ctx) =>
 {
-    if (!app.Environment.IsDevelopment() && req.Password == "LocalOms!2026")
-        return Results.Unauthorized();
+    if (string.IsNullOrWhiteSpace(req.Username) || req.Password is not { Length: > 0 and <= 128 } ||
+        (!app.Environment.IsDevelopment() && req.Password == "LocalOms!2026")) return Results.Unauthorized();
     var user = db.Read(s => s.Users.Find(u => u.Id == req.Username));
     Domain.Require(user != null && new PasswordHasher<string>().VerifyHashedPassword(req.Username, user.PasswordHash, req.Password) != PasswordVerificationResult.Failed,
         "Sai tài khoản hoặc mật khẩu.", 401);

@@ -8,8 +8,10 @@ public sealed class Store
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly string connectionString;
-    public Store(string path)
+    private readonly List<LocalUser>? configuredUsers;
+    public Store(string path, List<Shop>? configuredShops = null, List<LocalUser>? configuredUsers = null)
     {
+        this.configuredUsers = configuredUsers;
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         connectionString = new SqliteConnectionStringBuilder { DataSource = path, DefaultTimeout = 30 }.ToString();
         using var db = Open();
@@ -17,8 +19,11 @@ public sealed class Store
         cmd.CommandText = "PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS app_state (id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);";
         cmd.ExecuteNonQuery();
         cmd.CommandText = "INSERT OR IGNORE INTO app_state VALUES(1,$json)";
-        cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(Seed(), Json));
+        var initialState = configuredShops is null ? Seed() : new State { Shops = configuredShops };
+        cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(initialState, Json));
         cmd.ExecuteNonQuery();
+        if (configuredShops is not null && !Read(state => state.Shops.OrderBy(shop => shop.Id).SequenceEqual(configuredShops.OrderBy(shop => shop.Id))))
+            throw new InvalidOperationException("Configured OMS shops differ from the persisted shops. Use a fresh production volume or migrate shop definitions before starting.");
     }
     private SqliteConnection Open()
     {
@@ -31,7 +36,7 @@ public sealed class Store
         using var db = Open();
         using var cmd = db.CreateCommand();
         cmd.CommandText = "SELECT json FROM app_state WHERE id=1";
-        return read(JsonSerializer.Deserialize<State>((string)cmd.ExecuteScalar()!, Json)!);
+        return read(LoadState((string)cmd.ExecuteScalar()!));
     }
     public T Write<T>(Func<State, T> mutate)
     {
@@ -41,13 +46,20 @@ public sealed class Store
         using var cmd = db.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = "SELECT json FROM app_state WHERE id=1";
-        var state = JsonSerializer.Deserialize<State>((string)cmd.ExecuteScalar()!, Json)!;
+        var state = LoadState((string)cmd.ExecuteScalar()!);
         var result = mutate(state);
+        if (configuredUsers is not null) state.Users = [];
         cmd.CommandText = "UPDATE app_state SET json=$json WHERE id=1";
         cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(state, Json));
         cmd.ExecuteNonQuery();
         tx.Commit();
         return result;
+    }
+    private State LoadState(string json)
+    {
+        var state = JsonSerializer.Deserialize<State>(json, Json)!;
+        if (configuredUsers is not null) state.Users = configuredUsers;
+        return state;
     }
     private static State Seed()
     {
